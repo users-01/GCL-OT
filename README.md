@@ -9,6 +9,14 @@ https://bhpan.buaa.edu.cn/link/AA4915430B60BA4DEB9FEE028C8D1DD3DF
 
 ## Quick start
 
+Download the [Texas dataset](https://github.com/users-01/GCL-OT/releases/download/texas-assets-v1/texas-dataset.zip)
+and [GCN weights for seeds 0–2](https://github.com/users-01/GCL-OT/releases/download/texas-assets-v1/texas-gcn-seeds-0-2.zip).
+Download the fine-tuned DistilBERT weights for
+[seed 0](https://github.com/users-01/GCL-OT/releases/download/texas-assets-v1/texas-distilbert-seed-0.zip),
+[seed 1](https://github.com/users-01/GCL-OT/releases/download/texas-assets-v1/texas-distilbert-seed-1.zip), or
+[seed 2](https://github.com/users-01/GCL-OT/releases/download/texas-assets-v1/texas-distilbert-seed-2.zip).
+Extract the ZIP files into the repository root. The smoke test below only needs seed 0.
+
 ```bash
 # Create a clean Python environment.
 conda create -n gclot python=3.10 -y
