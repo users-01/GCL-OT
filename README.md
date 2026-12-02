@@ -18,21 +18,22 @@ Download the fine-tuned DistilBERT weights for
 Extract the ZIP files into the repository root. The smoke test below only needs seed 0.
 
 ```bash
-# Create a clean Python environment.
+# Create a clean Python 3.10 environment.
 conda create -n gclot python=3.10 -y
 conda activate gclot
-pip install -r requirements.txt
+python -m pip install --upgrade pip
+
+# CPU wheels for Linux and Windows.
+python -m pip install --no-deps torch==2.2.1 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install --no-deps --no-index --only-binary=:all: torch-scatter==2.1.2 torch-sparse==0.6.18 -f https://data.pyg.org/whl/torch-2.2.0+cpu.html
+python -m pip install -r requirements.txt
+python -m pip check
 
 # Run a single Texas training, validation and test cycle.
-python run.py \
-  --data_name texas \
-  --gnn_name gcn \
-  --bert_name distilbert \
-  --fuse_way concat \
-  --num_runs 1 \
-  --epochs 1 \
-  --do_tsne false
+python run.py --data_name texas --gnn_name gcn --bert_name distilbert --fuse_way concat --num_runs 1 --epochs 1 --do_tsne false
 ```
+
+For an NVIDIA CUDA 12.1 installation on Linux or Windows, replace `/whl/cpu` with `/whl/cu121` in the PyTorch command and `+cpu.html` with `+cu121.html` in the PyG command.
 
 Place the following inputs under the repository root, or point `--current_dir` to the directory containing them.
 
