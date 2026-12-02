@@ -1,101 +1,78 @@
 import logging
 import os
-from datetime import datetime
 
 import numpy as np
-import seaborn as sns
 import torch
 from transformers import AutoTokenizer, get_linear_schedule_with_warmup
 
-from data.load_data import get_main_dataloader, data_attributes
+from data.load_data import data_attributes, get_main_dataloader
 from models.Evaluator import get_evaluator
-from models.GCLOT import GCLOT
+from models.OTCL import OTCL
 from models.bert import load_pretrained_model_and_tokenizer
+from trainer.trainer_neighorx import Trainer
 from utils.arguments import args
-from utils.path_config import initialize_paths_all, load_models
-from utils.util import init_random_state, use_best_hyperparams, cleanup, build_optimizer
-# from trainer import Trainer
-from trainer_neighorx import Trainer
-
-# os.environ["CUDA_LAUNCH_BLOCKING"] = "1"
-# torch.set_printoptions(precision=8, sci_mode=False, threshold=1000)
-torch.autograd.set_detect_anomaly(False)
-import logging
-
-logging.basicConfig(
-    level=logging.INFO,  # 控制最低显示级别，DEBUG < INFO < WARNING < ERROR
-    format="%(asctime)s | %(levelname)s | %(message)s",  # 日志格式
-    datefmt="%Y-%m-%d %H:%M:%S",  # 时间格式
-    handlers=[
-        logging.StreamHandler(),  # 输出到控制台
-        # logging.FileHandler("log.txt")  # 如果你想同时写入文件，可以加这一行
-    ]
-)
+from utils.path_config import find_bert_path, initialize_paths_all, load_models
+from utils.util import build_optimizer, cleanup, init_random_state, use_best_hyperparams
+from wandb_wrapper import setup_wandb
 
 
-# torch.autograd.set_detect_anomaly(True)
-
-
-def main(args, trial_params={}):  # , trial
-
+def main(args):
     test_accs = []
-    for seed in range(10):
-        args.seed = seed
+    for seed in range(args.num_runs):
         init_random_state(seed=seed)
         initialize_paths_all(args, seed, fuse_way=args.fuse_way)
-        data_attr = data_attributes(args.data_name)
-        args.num_nodes = data_attr['num_nodes']
-        args.input_dim = data_attr['feat_dim']
-        args.num_classes = data_attr['num_classes']
-        model = GCLOT(args=args).to(args.device)
-        optimizer = build_optimizer(args, model)
+        if not os.path.isfile(args.gcn_statedict_path):
+            raise FileNotFoundError(f"Missing GNN weights: {args.gcn_statedict_path}")
+        bert_dir = find_bert_path(args)
+        if bert_dir is None and not any(
+            os.path.isfile(path)
+            for path in (args.new_bert_statedict_path, args.bert_statedict_path)
+        ):
+            raise FileNotFoundError(f"Missing fine-tuned language model: {args.bert_statedict_path}")
+
+        attrs = data_attributes(args.data_name)
+        args.num_nodes = attrs["num_nodes"]
+        args.input_dim = attrs["feat_dim"]
+        args.num_classes = attrs["num_classes"]
+        setup_wandb(args, seed, suffix=f"{args.gnn_name}_{args.bert_name}_{args.fuse_way}")
+
+        model = OTCL(args=args).to(args.device)
         if not load_models(args, model):
-            continue  # return 0
-        try:
-            tokenizer = AutoTokenizer.from_pretrained(args.bert_statedict_path)
-        except Exception as e:
-            _, tokenizer = load_pretrained_model_and_tokenizer(args.current_dir, args.bert_name, args.num_classes)
-        train_loader, bert_infer_loader, gnn_infer_loader, graph, split_idx = get_main_dataloader(args, tokenizer,
-            args.device, seed, use_text=True, use_pe=args.use_pe)
+            raise RuntimeError(f"Could not load model weights for seed {seed}")
+        optimizer = build_optimizer(args, model)
+        if bert_dir is not None:
+            tokenizer = AutoTokenizer.from_pretrained(bert_dir)
+        else:
+            _, tokenizer = load_pretrained_model_and_tokenizer(
+                args.current_dir, args.bert_name, args.num_classes
+            )
+        train_loader, bert_infer_loader, _, graph, split_idx = get_main_dataloader(
+            args, tokenizer, args.device, seed, use_text=True, use_pe=args.use_pe
+        )
         evaluator = get_evaluator(args.data_name, args.num_classes, args.device)
         total_steps = len(train_loader) * args.epochs
-        scheduler = get_linear_schedule_with_warmup(optimizer, num_warmup_steps=int(args.warmup_ratio * total_steps),
-            num_training_steps=total_steps)
-        trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-        logging.info(f"Number of parameters: trainable_params:{trainable_params}\n")
-
-        # -------------------------------------- train and test --------------------------------------
-        if not os.path.exists(args.best_model_save_path):
-            logging.info(f"args.best_model_save_path {args.best_model_save_path} Not Exists.")
+        scheduler = get_linear_schedule_with_warmup(
+            optimizer, num_warmup_steps=int(args.warmup_ratio * total_steps), num_training_steps=total_steps
+        )
         trainer = Trainer(model, optimizer, scheduler, args)
         trainer.fit(graph, evaluator, train_loader, bert_infer_loader, split_idx)
-
-        res = trainer.test(graph, bert_infer_loader, evaluator, split_idx, mode="test")
-        logging.info(
-            f"dataset: {args.data_name}, seed: {seed}, Acc: {res['best_acc']:.4f}")
-        acc = res['best_acc']
-        if isinstance(acc, torch.Tensor):
-            acc = acc.cpu().item()
-        test_accs.append(acc)
+        result = trainer.test(graph, bert_infer_loader, evaluator, split_idx, mode="test")
+        accuracy = float(result["best_acc"])
+        logging.info("%s seed=%d test accuracy=%.4f", args.data_name, seed, accuracy)
+        test_accs.append(accuracy)
+        del trainer, scheduler, optimizer, model
         cleanup()
 
-    test_acc_mean = np.mean(test_accs, axis=0)
-    std = np.std(test_accs)
-    values = np.asarray(test_accs, dtype=object)
-    uncertainty = np.max(
-        np.abs(sns.utils.ci(sns.algorithms.bootstrap(values, func=np.mean, n_boot=1000), 95) - values.mean()))
-    logging.info(
-        f'dataset: {args.data_name}, test acc mean ± std = {test_acc_mean:.4f} ± {std:.4f}; test acc mean ± uncertainty = {test_acc_mean:.4f} ± {uncertainty:.4f}')
-    print(f'dataset: {args.data_name}, test acc mean ± std = {test_acc_mean:.4f} ± {std:.4f}; test acc mean ± uncertainty = {test_acc_mean:.4f} ± {uncertainty:.4f}')
+    logging.info("%s test accuracy = %.4f +/- %.4f", args.data_name, np.mean(test_accs), np.std(test_accs))
+
+
+def cli():
+    logging.basicConfig(level=args.log, format="%(asctime)s | %(levelname)s | %(message)s")
+    if args.use_best_hyperparams:
+        use_best_hyperparams(args, args.data_name)
+    args.model_name = f"{args.data_name}_pe{args.use_pe}_{args.bert_name}_{args.gnn_name}"
+    main(args)
+
 
 if __name__ == "__main__":
-    logging.info(f"Time:{datetime.now()}, start---------------------------------------------------------")
-
-    args = use_best_hyperparams(args, args.dataset) if args.use_best_hyperparams else args
-    return_dict = {"result": float("-inf")}
-    trial_params = {}
-    args.model_name = f"{args.data_name}_pe{args.use_pe}_{args.bert_name}_{args.gnn_name}"
-    logging.info(f"args: {args}")
-    # print(f"args: {args}")
-    main(args)
-    cleanup()
+    cli()

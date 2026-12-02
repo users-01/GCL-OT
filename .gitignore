@@ -1,0 +1,7 @@
+__pycache__/
+.texas-smoke/
+/dataset/
+/distillbert/
+/res/
+/wandb/
+*.log

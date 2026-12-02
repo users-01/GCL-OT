@@ -155,7 +155,7 @@ def objective(trial_params, data_name):
     warmup_ratio = trial_params['warmup_ratio']
     use_pe = trial_params['use_pe']
 
-    wandb.login(key="aa1dda53df6b74ec3df6babb69c99a43e67db74e")  # 只在objective第一次login一次
+    wandb.login()
     scaler = GradScaler()
 
     test_accs = []
