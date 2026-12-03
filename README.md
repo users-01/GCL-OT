@@ -41,6 +41,4 @@ Place the following inputs under the repository root, or point `--current_dir` t
 - `res/texas/ft_gcn_dim768_seed0_dropout0.0.pth`
 - `res/texas/peTrue_finetune_distilbert_ml256_seed0.pth/`, a Hugging Face model directory containing the fine-tuned DistilBERT model and tokenizer. If supplying a PyTorch state-dict file at that path, also provide the base model and tokenizer under `distillbert/`.
 
-Use trusted dataset and checkpoint files. The loader supports NumPy datasets with object arrays and PyTorch checkpoints. Additional seeds require the corresponding weights for each seed.
 
-The root entry point uses the local `OTCL` model and `losses/nce2.py`. The one-epoch command is a smoke test of that implementation. It does not establish reproduction of the paper results.
